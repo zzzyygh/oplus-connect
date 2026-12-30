@@ -7,7 +7,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 use tokio::task::JoinSet;
 use tokio::time::{Duration, timeout};
-use tracing::{debug, trace, warn};
+use tracing::{debug, info, trace, warn};
 
 #[derive(serde::Deserialize)]
 struct FileSendReq {
@@ -1237,6 +1237,10 @@ async fn handle_client(
                 #[cfg(any(unix, windows))]
                 crate::panta::close_desktop_notification(&request.key);
             }
+            info!(
+                "notification delete request: key={} removed={removed}",
+                request.key
+            );
             let response = ApiResponse::ok();
             (200, serde_json::to_string(&response).unwrap())
         }
@@ -1262,9 +1266,11 @@ async fn handle_client(
                 #[cfg(any(unix, windows))]
                 crate::panta::close_desktop_notification(key);
             }
-            debug!(
-                "notification blocklist updated: {} packages, {} stored notifications hidden",
-                state.notification_blocklist().len(),
+            let packages = state.notification_blocklist();
+            info!(
+                "notification blocklist updated: {} packages [{}], {} stored notifications hidden",
+                packages.len(),
+                packages.join(","),
                 hidden.len()
             );
             let response = ApiResponse::success(serde_json::json!({
@@ -1284,6 +1290,10 @@ async fn handle_client(
                 #[cfg(any(unix, windows))]
                 crate::panta::close_desktop_notification(key);
             }
+            info!(
+                "notification clear request: {} stored notifications removed",
+                keys.len()
+            );
             let response = ApiResponse::ok();
             (200, serde_json::to_string(&response).unwrap())
         }

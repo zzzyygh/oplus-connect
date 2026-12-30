@@ -714,6 +714,9 @@ impl RootView {
                 let latest = self.services.settings.blocklist.complete();
                 match result {
                     Ok(()) => {
+                        if latest {
+                            tracing::info!("notification blocklist saved: {} packages", apps.len());
+                        }
                         self.state.notification_blocklist = apps;
                         self.state.blocked_icons.borrow_mut().clear();
                         self.state.refresh_notification_visibility();
@@ -723,6 +726,7 @@ impl RootView {
                         }
                     }
                     Err(error) if latest => {
+                        tracing::warn!("notification blocklist save failed: {error}");
                         self.toast(
                             cx,
                             Message::with_detail(

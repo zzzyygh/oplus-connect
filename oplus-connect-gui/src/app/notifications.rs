@@ -186,6 +186,10 @@ impl RootView {
     ) {
         let package = oplus_connect_daemon::state::normalize_notification_package_name(&package);
         if package.is_empty() || package.len() > 256 || package.chars().any(char::is_control) {
+            warn!(
+                "notification block rejected: invalid package (len={})",
+                package.len()
+            );
             self.blocklist_validation_failed(cx);
             return;
         }
@@ -194,9 +198,14 @@ impl RootView {
             .settings
             .desired_blocklist(&self.state.notification_blocklist);
         if updated.iter().any(|app| app.package == package) {
+            info!("notification block ignored: package={package} already blocked");
             return;
         }
         if updated.len() >= 256 {
+            warn!(
+                "notification block rejected: blocklist full ({})",
+                updated.len()
+            );
             self.blocklist_validation_failed(cx);
             return;
         }
@@ -212,6 +221,7 @@ impl RootView {
             .iter()
             .find(|record| record.pkg.eq_ignore_ascii_case(&package) && record.icon.is_some())
             .and_then(|record| record.icon.as_ref()?.compact_base64());
+        info!("notification block requested: package={package} label={app_name}");
         updated.push(BlockedNotificationApp {
             package,
             label,
@@ -228,6 +238,7 @@ impl RootView {
             .settings
             .desired_blocklist(&self.state.notification_blocklist);
         let Some(app) = current.iter().find(|app| app.package == package).cloned() else {
+            info!("notification unblock ignored: package={package} not in blocklist");
             return;
         };
         let app_name = if app.label.is_empty() {
@@ -239,11 +250,13 @@ impl RootView {
             .into_iter()
             .filter(|app| app.package != package)
             .collect();
+        info!("notification unblock requested: package={package}");
         self.request_notification_blocklist(updated, "notification.unblocked_feedback", app_name);
         cx.notify();
     }
 
     fn blocklist_validation_failed(&mut self, cx: &mut Context<Self>) {
+        warn!("notification blocklist validation failed");
         self.toast(
             cx,
             Message::with_detail(
@@ -294,6 +307,10 @@ impl RootView {
                 view.blocklist_sync_in_flight = false;
                 match result {
                     Ok(()) => {
+                        info!(
+                            "notification blocklist synced to daemon: {} packages",
+                            packages.len()
+                        );
                         view.blocklist_sync_toast_failed = false;
                         view.flush_blocklist_sync(cx);
                     }
@@ -370,7 +387,18 @@ impl RootView {
         changed
     }
 
+    fn action_label(action: &NotificationAction) -> String {
+        match action {
+            NotificationAction::Delete(key) => format!("delete key={key}"),
+            NotificationAction::Clear => "clear".to_string(),
+        }
+    }
+
     fn queue_notification_action(&mut self, action: NotificationAction, cx: &mut Context<Self>) {
+        info!(
+            "notification action queued: {}",
+            Self::action_label(&action)
+        );
         self.notification_actions.push(action);
         self.notification_action_retry.arm();
         self.flush_notification_actions(cx);
@@ -380,6 +408,8 @@ impl RootView {
         let Some(action) = self.notification_actions.start_next() else {
             return;
         };
+        let label = Self::action_label(&action);
+        info!("notification action sending to daemon: {label}");
         cx.spawn(async move |this, app| {
             let request = action.clone();
             let result = TOKIO_RT
@@ -398,6 +428,7 @@ impl RootView {
                 .and_then(|result| result);
             let _ = this.update(app, |view, cx| match result {
                 Ok(()) => {
+                    info!("notification action succeeded: {label}");
                     view.notification_actions.succeeded(action);
                     if view.notification_actions.has_pending() {
                         view.notification_action_retry.arm();
@@ -405,7 +436,7 @@ impl RootView {
                     }
                 }
                 Err(error) => {
-                    warn!("Failed to sync notification change to daemon: {error}");
+                    warn!("notification action failed: {label}: {error}");
                     view.notification_actions.failed(action);
                     view.notification_action_retry
                         .record_failure(Instant::now());
@@ -417,12 +448,18 @@ impl RootView {
     }
 
     pub fn delete_notification(&mut self, key: &str, cx: &mut Context<Self>) {
+        info!("notification delete: key={key}");
         self.state.delete_notification_by_key(key);
         self.queue_notification_action(NotificationAction::Delete(key.to_string()), cx);
         cx.notify();
     }
 
     pub fn clear_notifications(&mut self, cx: &mut Context<Self>) {
+        info!(
+            "notification clear: visible={} total={}",
+            self.state.visible_notification_count(),
+            self.state.notification_history.len()
+        );
         self.state.clear_notifications();
         self.queue_notification_action(NotificationAction::Clear, cx);
         cx.notify();
