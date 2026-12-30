@@ -232,6 +232,7 @@ pub struct AppState {
     device_sessions: Arc<RwLock<HashMap<String, HashSet<u64>>>>,
     disconnect_requests: Arc<RwLock<HashSet<u64>>>,
     pending_removals: Arc<RwLock<HashMap<String, u64>>>,
+    auto_reconnect_suppressed: Arc<Mutex<HashSet<String>>>,
     pub kms: Arc<KmsRegistry>,
     pub cast: Arc<CastRegistry>,
     pub expand_cast: Arc<ExpandCastRegistry>,
@@ -271,6 +272,7 @@ impl AppState {
             device_sessions: Arc::new(RwLock::new(HashMap::new())),
             disconnect_requests: Arc::new(RwLock::new(HashSet::new())),
             pending_removals: Arc::new(RwLock::new(HashMap::new())),
+            auto_reconnect_suppressed: Arc::new(Mutex::new(HashSet::new())),
             kms: Arc::new(KmsRegistry::new()),
             cast: Arc::new(CastRegistry::new()),
             expand_cast: Arc::new(ExpandCastRegistry::new()),
@@ -284,6 +286,35 @@ impl AppState {
 
     pub fn take_discovery_request(&self) -> bool {
         self.discovery_requested.swap(false, Ordering::AcqRel)
+    }
+
+    /// Stops background zero-click reconnect for a device after the user
+    /// explicitly disconnects it. Cleared by a manual connect or restart.
+    pub fn suppress_auto_reconnect(&self, device_id: &str) {
+        let id = device_id.trim().to_ascii_uppercase();
+        if id.is_empty() {
+            return;
+        }
+        self.auto_reconnect_suppressed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(id);
+    }
+
+    pub fn clear_auto_reconnect_suppression(&self, device_id: &str) {
+        let id = device_id.trim().to_ascii_uppercase();
+        self.auto_reconnect_suppressed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&id);
+    }
+
+    pub fn is_auto_reconnect_suppressed(&self, device_id: &str) -> bool {
+        let id = device_id.trim().to_ascii_uppercase();
+        self.auto_reconnect_suppressed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains(&id)
     }
 
     /// Records a peer seen via LAN SDP discovery. Returns `true` when the
@@ -1094,5 +1125,14 @@ mod tests {
             copies,
             [("remote", "shared text"), ("local", "shared text")]
         );
+    }
+
+    #[tokio::test]
+    async fn manual_disconnect_suppresses_auto_reconnect_until_manual_connect() {
+        let state = AppState::new();
+        state.suppress_auto_reconnect("aa:bb:cc");
+        assert!(state.is_auto_reconnect_suppressed("AA:BB:CC"));
+        state.clear_auto_reconnect_suppression("AA:BB:CC");
+        assert!(!state.is_auto_reconnect_suppressed("aa:bb:cc"));
     }
 }

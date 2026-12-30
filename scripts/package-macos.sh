@@ -57,6 +57,37 @@ iconutil -c icns "${ICONSET_DIR}" -o "${ICNS_PATH}"
 rm -rf "${APP_DIR}"
 mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
 cp "${PLIST_SRC}" "${APP_DIR}/Contents/Info.plist"
+
+# Optionally preserve the locally configured LSEnvironment (device identity /
+# auto-accept) from the installed app. Disabled by default so distribution
+# builds never silently carry machine-local overrides.
+INSTALLED_PLIST="/Applications/OPLUS Connect.app/Contents/Info.plist"
+if [[ "${PRESERVE_INSTALLED_LSENVIRONMENT:-0}" == "1" ]]; then
+  if [[ -f "${INSTALLED_PLIST}" ]] && /usr/libexec/PlistBuddy -c "Print :LSEnvironment" "${INSTALLED_PLIST}" >/dev/null 2>&1; then
+    /usr/bin/python3 - "${INSTALLED_PLIST}" "${APP_DIR}/Contents/Info.plist" <<'PY'
+import plistlib
+import sys
+
+source, target = sys.argv[1], sys.argv[2]
+with open(source, "rb") as handle:
+    env = plistlib.load(handle).get("LSEnvironment")
+if not env:
+    raise SystemExit("LSEnvironment missing from installed Info.plist")
+with open(target, "rb") as handle:
+    plist = plistlib.load(handle)
+plist["LSEnvironment"] = env
+with open(target, "wb") as handle:
+    plistlib.dump(plist, handle)
+print("Preserved LSEnvironment keys: " + ", ".join(sorted(env)))
+PY
+    plutil -lint "${APP_DIR}/Contents/Info.plist"
+  else
+    echo "warning: PRESERVE_INSTALLED_LSENVIRONMENT=1 but no LSEnvironment in ${INSTALLED_PLIST}; nothing injected" >&2
+  fi
+elif [[ -f "${INSTALLED_PLIST}" ]] && /usr/libexec/PlistBuddy -c "Print :LSEnvironment" "${INSTALLED_PLIST}" >/dev/null 2>&1; then
+  echo "note: installed LSEnvironment not injected (set PRESERVE_INSTALLED_LSENVIRONMENT=1 to preserve local identity overrides)"
+fi
+
 cp "${BIN_PATH}" "${APP_DIR}/Contents/MacOS/oplus-connect-gui"
 cp "${ICNS_PATH}" "${APP_DIR}/Contents/Resources/AppIcon.icns"
 chmod +x "${APP_DIR}/Contents/MacOS/oplus-connect-gui"

@@ -1180,6 +1180,9 @@ async fn handle_client(
                     .get(&device_id)
                     .is_some_and(|device| device.is_connected);
                 if connected {
+                    // A manual disconnect must win over background SENSELESS-ACK
+                    // auto reconnect until the user manually connects again.
+                    state.suppress_auto_reconnect(&device_id);
                     state.request_disconnect(&device_id).await;
                     (200, serde_json::to_string(&ApiResponse::ok()).unwrap())
                 } else {
@@ -1327,6 +1330,7 @@ async fn handle_client(
                     let target_port = port
                         .or_else(|| state.discovered_device_port(&device_id))
                         .unwrap_or(crate::reverse::REVERSE_SCP_PORT);
+                    state.clear_auto_reconnect_suppression(&device_id);
                     tokio::spawn(crate::reverse::connect_with_port(
                         ip,
                         target_port,
@@ -2027,6 +2031,7 @@ mod tests {
             body.len()
         );
         assert_status(&rpc.request(request.as_bytes()).await, 200);
+        assert!(rpc.state.is_auto_reconnect_suppressed("DEVICE-A"));
         assert!(rpc.state.take_disconnect_request(first).await);
         assert!(rpc.state.take_disconnect_request(second).await);
         let reconnected = rpc.state.attach_data_session("DEVICE-A").await;
@@ -2038,6 +2043,7 @@ mod tests {
             body.len()
         );
         assert_status(&rpc.request(request.as_bytes()).await, 409);
+        assert!(!rpc.state.is_auto_reconnect_suppressed("DEVICE-MISSING"));
     }
 
     #[tokio::test]

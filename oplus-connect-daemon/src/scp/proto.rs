@@ -15,7 +15,7 @@
 //!
 //! `ScpWrapData.msg_type` values (from the enum name table):
 //! `Hello = 0, SyncSecure = 1, Ukey2Init = 2, Ukey2Finished = 3,
-//!  OobkeyBuild = 4, OobkeyProcess = 5, OobkeyFinished = 6, Disconnect = 7`,
+//!  OobkeyBuild = 4, OobkeyProcess = 5, OobkeyFinished = 7, Disconnect = 8`,
 //! and `0xFFFF` marks an error (observed in the phone's timeout packet).
 
 use super::codec::{read_varint, write_len_delimited, write_varint_field};
@@ -29,7 +29,13 @@ pub const MSG_SYNC: i32 = 1;
 pub const MSG_SYNC_SECURE: i32 = 2;
 pub const MSG_UKEY2_INIT: i32 = 3;
 pub const MSG_UKEY2_FINISHED: i32 = 4;
-pub const MSG_DISCONNECT: i32 = 7;
+/// Oobkey initiator's ClientVersion frame uses msg_type 5.
+pub const MSG_OOBKEY_BUILD: i32 = 5;
+/// Oobkey JSON messages (ClientVersion reply, Hello/KeyChange/Finished) use 6.
+pub const MSG_OOBKEY_PROCESS: i32 = 6;
+/// Server's final 12-byte SCP channel nonce uses msg_type 7.
+pub const MSG_OOBKEY_FINISHED: i32 = 7;
+pub const MSG_DISCONNECT: i32 = 8;
 pub const MSG_ERROR: i32 = 0xFFFF;
 
 /// SCP Sync link type (`1` = WLAN; `2` = CLOUD, which drops on cellular switch).
